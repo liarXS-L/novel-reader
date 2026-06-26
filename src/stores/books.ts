@@ -8,6 +8,18 @@ export interface Chapter {
   end: number
 }
 
+export interface ReadingProgress {
+  chapterTitle: string
+  chapterStartOffset: number
+  offsetInChapter: number
+  paragraphIndex: number
+  paragraphHash: string
+  offsetInParagraph: number
+  contextFingerprint: string
+  totalPercent: number
+  charOffset: number
+}
+
 export interface Book {
   id: string
   title: string
@@ -16,6 +28,7 @@ export interface Book {
   type: 'txt' | 'epub'
   cover: string
   progress: number
+  readingProgress?: ReadingProgress
   lastReadAt: string
   addedAt: string
   chapters?: Chapter[]
@@ -74,10 +87,13 @@ export const useBooksStore = defineStore('books', () => {
     await saveBooks()
   }
 
-  async function updateProgress(id: string, progress: number) {
+  async function updateProgress(id: string, progress: number, readingProgress?: ReadingProgress) {
     const book = books.value.find(b => b.id === id)
     if (book) {
       book.progress = progress
+      if (readingProgress) {
+        book.readingProgress = readingProgress
+      }
       book.lastReadAt = new Date().toISOString()
       await saveBooks()
     }

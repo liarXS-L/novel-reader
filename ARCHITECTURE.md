@@ -114,7 +114,7 @@ state:
 actions:
   - addBooks(files): 添加新书籍
   - deleteBook(id): 删除书籍
-  - updateProgress(id, pct): 更新阅读进度
+  - updateProgress(id, pct, readingProgress?): 更新阅读进度（含锚点+指纹）
   - searchBooks(keyword): 搜索书籍
   - filterBooks(type): 筛选书籍
 ```
@@ -123,6 +123,7 @@ actions:
 - 使用 `JSON.parse(JSON.stringify())` 避免 IPC 克隆错误
 - 自动提取 TXT 章节和 EPUB 封面
 - 支持搜索和筛选功能
+- ReadingProgress 数据结构包含：章节标题/偏移、段落哈希/偏移、上下文指纹、总进度、字符偏移
 
 ##### reading.ts - 阅读状态管理
 ```typescript
@@ -134,20 +135,26 @@ state:
   - scrollPosition: number    // 滚动位置
   - isLoading: boolean        // 加载状态
   - isLoadingMore: boolean    // 加载更多状态
+  - restoreMessage: string    // 进度恢复提示消息
 
 actions:
   - loadBook(bookId): 加载书籍
   - loadNextChunk(): 加载下一块内容
-  - restoreProgress(pct): 恢复阅读进度
+  - loadUpToPosition(targetOffset): 加载到目标位置
+  - restoreProgress(): 恢复阅读进度（智能容错）
   - updateProgress(scrollTop, scrollHeight, clientHeight): 更新进度
+  - buildReadingProgress(): 构建锚点+指纹进度数据
+  - restoreFromReadingProgress(rp): 从进度数据恢复（四级容错）
   - jumpToChapter(index): 跳转到章节
 ```
 
 **设计要点：**
-- TXT 文件分块加载，每块 15KB
+- TXT 文件分块加载，每块 10 万字符，初始加载 3 块
 - EPUB 文件一次性加载
-- 基于 DOM 锚点计算真实进度
-- 支持章节内位置插值
+- 基于字符偏移计算进度，与已加载内容长度对齐
+- 采用"锚点+相对偏移+上下文指纹"复合记录法
+- 四级容错恢复：章节标题匹配 → 上下文指纹校验 → 全文指纹搜索 → 章节开头降级
+- 段落哈希作为辅助定位锚点
 
 ##### settings.ts - 设置管理
 ```typescript
@@ -208,6 +215,9 @@ routes:
 - 章节锚点实现精准跳转
 - 防抖 2 秒自动保存进度
 - 侧边栏目录自动滚动到当前章节
+- 顶部显示当前章节标题（基于字符偏移计算，非 DOM 锚点）
+- 书架进度可视化：显示"读至 第X章 标题"和进度条
+- 进度恢复 Toast 提示：检测到文件变化时给出友好提示
 
 ## 数据流设计
 
@@ -259,21 +269,31 @@ loadBook
   ↓
 restoreProgress (reading.ts)
   ↓
+检查是否有 ReadingProgress 数据
+  ├─ 有 → restoreFromReadingProgress (四级容错)
+  │     ├─ 1. 章节标题匹配 + 偏移量定位
+  │     ├─ 2. 上下文指纹校验（验证位置正确性）
+  │     ├─ 3. 指纹不匹配 → 全文模糊搜索指纹
+  │     └─ 4. 都失败 → 降级到章节开头，显示提示
+  └─ 无 → 用 progress 百分比恢复
+  ↓
 loadUpToPosition (加载到目标位置)
   ↓
 找到对应章节
   ↓
-jumpToChapter (锚点跳转)
+scrollToSavedPosition (滚动到目标位置)
   ↓
-updateChapterFromDom (更新当前章节)
+updateChapterFromDom (基于字符偏移更新当前章节)
 ```
 
 ## 性能优化
 
 ### 1. 大文件处理
-- **分块读取**：TXT 文件每次只加载 15KB
+- **分块读取**：TXT 文件每次只加载 10 万字符
 - **按需加载**：滚动到底部时自动加载下一块
+- **批量加载**：跳转到远位置时批量加载 20 块（200万字符）
 - **内存管理**：使用 `txtClose` 释放资源
+- **字符偏移对齐**：进度计算基于已加载内容长度，避免滚动位置错位
 
 ### 2. 渲染优化
 - **虚拟滚动**：长列表使用虚拟滚动

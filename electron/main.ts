@@ -1,15 +1,65 @@
 const { app, BrowserWindow, ipcMain, globalShortcut, Tray, Menu, dialog, nativeImage } = require('electron')
-const { resolve } = require('path')
-const { readFileSync, writeFileSync, existsSync, mkdirSync } = require('fs')
+const path = require('path')
+const { readFileSync, writeFileSync, existsSync, mkdirSync, statSync } = require('fs')
 const fs = require('fs/promises')
 const iconv = require('iconv-lite')
+
+// 允许的文件扩展名白名单
+const ALLOWED_EXTENSIONS = ['.txt', '.epub']
+
+/**
+ * 验证文件路径的安全性
+ * @param filePath 用户提供的文件路径
+ * @returns { valid: boolean, normalizedPath?: string, error?: string }
+ */
+function validateFilePath(filePath) {
+  if (!filePath || typeof filePath !== 'string') {
+    return { valid: false, error: '路径无效' }
+  }
+
+  // 规范化路径，移除路径遍历字符
+  const normalizedPath = path.normalize(filePath)
+
+  // 检查路径是否包含路径遍历攻击特征
+  if (normalizedPath.includes('..') || filePath.includes('..')) {
+    return { valid: false, error: '路径不允许包含上级目录引用' }
+  }
+
+  // 确保是绝对路径
+  if (!path.isAbsolute(normalizedPath)) {
+    return { valid: false, error: '必须是绝对路径' }
+  }
+
+  // 检查文件扩展名是否在白名单中
+  const ext = path.extname(normalizedPath).toLowerCase()
+  if (!ALLOWED_EXTENSIONS.includes(ext)) {
+    return { valid: false, error: `不支持的文件类型: ${ext}` }
+  }
+
+  // 检查文件是否存在
+  if (!existsSync(normalizedPath)) {
+    return { valid: false, error: '文件不存在' }
+  }
+
+  // 础认是文件而非目录
+  try {
+    const stats = statSync(normalizedPath)
+    if (!stats.isFile()) {
+      return { valid: false, error: '路径必须指向文件' }
+    }
+  } catch (e) {
+    return { valid: false, error: '无法访问文件' }
+  }
+
+  return { valid: true, normalizedPath }
+}
 
 let mainWindow = null
 let tray = null
 
-const appDataPath = resolve(app.getPath('appData'), 'NovelReader')
-const libraryPath = resolve(appDataPath, 'library.json')
-const settingsPath = resolve(appDataPath, 'settings.json')
+const appDataPath = path.resolve(app.getPath('appData'), 'NovelReader')
+const libraryPath = path.resolve(appDataPath, 'library.json')
+const settingsPath = path.resolve(appDataPath, 'settings.json')
 
 function ensureDir() {
   if (!existsSync(appDataPath)) {
@@ -95,7 +145,7 @@ function createWindow() {
     titleBarStyle: 'hidden',
     transparent: true,
     webPreferences: {
-      preload: resolve(__dirname, 'preload.js'),
+      preload: path.resolve(__dirname, 'preload.js'),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false
@@ -106,7 +156,7 @@ function createWindow() {
   const devPorts = [5173, 5174, 5175]
   function tryLoadDevServer(index) {
     if (index >= devPorts.length) {
-      mainWindow.loadFile(resolve(__dirname, '../renderer/index.html'))
+      mainWindow.loadFile(path.resolve(__dirname, '../renderer/index.html'))
       return
     }
     const url = `http://localhost:${devPorts[index]}`
@@ -235,11 +285,19 @@ ipcMain.handle('save-settings', (_, data) => {
 })
 
 ipcMain.handle('read-file', (_, filePath) => {
-  return readFileSync(filePath, 'utf-8')
+  const validation = validateFilePath(filePath)
+  if (!validation.valid) {
+    throw new Error(`安全验证失败: ${validation.error}`)
+  }
+  return readFileSync(validation.normalizedPath, 'utf-8')
 })
 
 ipcMain.handle('read-file-base64', (_, filePath) => {
-  const buffer = readFileSync(filePath)
+  const validation = validateFilePath(filePath)
+  if (!validation.valid) {
+    throw new Error(`安全验证失败: ${validation.error}`)
+  }
+  const buffer = readFileSync(validation.normalizedPath)
   return buffer.toString('base64')
 })
 
@@ -247,8 +305,13 @@ ipcMain.handle('read-file-base64', (_, filePath) => {
 const textCache = new Map<string, string>()
 
 ipcMain.handle('txt-open', async (_, filePath: string) => {
-  const raw = await fs.readFile(filePath)
-  
+  const validation = validateFilePath(filePath)
+  if (!validation.valid) {
+    throw new Error(`安全验证失败: ${validation.error}`)
+  }
+
+  const raw = await fs.readFile(validation.normalizedPath)
+
   // Try UTF-8 first (most common); fall back to GBK (common for Chinese novels)
   let text: string
   if (isUtf8(raw)) {
@@ -256,24 +319,39 @@ ipcMain.handle('txt-open', async (_, filePath: string) => {
   } else {
     text = iconv.decode(raw, 'gbk')
   }
-  
-  textCache.set(filePath, text)
+
+  textCache.set(validation.normalizedPath, text)
   return { totalLength: text.length }
 })
 
 ipcMain.handle('txt-read-chunk', async (_, filePath: string, offset: number, length: number) => {
-  const text = textCache.get(filePath)
+  const validation = validateFilePath(filePath)
+  if (!validation.valid) {
+    throw new Error(`安全验证失败: ${validation.error}`)
+  }
+
+  const text = textCache.get(validation.normalizedPath)
   if (!text) return ''
   return text.substring(offset, Math.min(offset + length, text.length))
 })
 
 ipcMain.handle('txt-close', async (_, filePath: string) => {
-  textCache.delete(filePath)
+  const validation = validateFilePath(filePath)
+  if (!validation.valid) {
+    // 文件关闭时验证失败可以忽略，不影响安全
+    return
+  }
+  textCache.delete(validation.normalizedPath)
 })
 
 // Scan chapters from cached decoded text — avoids sending entire file through IPC
 ipcMain.handle('txt-scan-chapters', async (_, filePath: string) => {
-  const text = textCache.get(filePath)
+  const validation = validateFilePath(filePath)
+  if (!validation.valid) {
+    throw new Error(`安全验证失败: ${validation.error}`)
+  }
+
+  const text = textCache.get(validation.normalizedPath)
   if (!text) return []
 
   const lines = text.split('\n')
@@ -330,14 +408,18 @@ function isUtf8(buf: Buffer): boolean {
 }
 
 ipcMain.handle('open-dev-tools', () => {
-  if (mainWindow) {
+  // 仅在开发模式下允许打开开发工具
+  if (process.env.NODE_ENV === 'development' && mainWindow) {
     mainWindow.webContents.openDevTools()
   }
 })
 
 ipcMain.handle('get-file-info', (_, filePath) => {
-  const { statSync } = require('fs')
-  const stats = statSync(filePath)
+  const validation = validateFilePath(filePath)
+  if (!validation.valid) {
+    throw new Error(`安全验证失败: ${validation.error}`)
+  }
+  const stats = statSync(validation.normalizedPath)
   return {
     size: stats.size,
     mtime: stats.mtime

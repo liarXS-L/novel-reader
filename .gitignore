@@ -38,6 +38,7 @@ lerna-debug.log*
 # Electron
 out/
 build/
+release/
 
 # OS
 Thumbs.db
@@ -57,6 +58,11 @@ coverage/
 *.temp
 .cache/
 
+# AI/IDE generated files
+docs/superpowers/
+.trae-cn/
+ Trae CN/
+
 # User data (library and settings)
 library.json
 settings.json
@@ -65,3 +71,10 @@ settings.json
 # package-lock.json
 # yarn.lock
 # pnpm-lock.yaml
+
+# Electron-builder artifacts
+*.blockmap
+*.exe.blockmap
+builder-*.yml
+builder-effective-config.yaml
+latest.yml

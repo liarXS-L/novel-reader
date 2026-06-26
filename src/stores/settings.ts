@@ -15,6 +15,25 @@ export interface StealthSettings {
   camouflageMode: 'normal' | 'word' | 'excel' | 'code'
 }
 
+export interface ShortcutAction {
+  action: string
+  label: string
+  keys: string[]
+}
+
+export const DEFAULT_SHORTCUTS: ShortcutAction[] = [
+  { action: 'hide', label: '隐藏/显示窗口', keys: ['Ctrl', 'Shift', 'H'] },
+  { action: 'toggleSidebar', label: '目录', keys: ['M'] },
+  { action: 'toggleSettings', label: '设置', keys: ['S'] },
+  { action: 'toggleTheme', label: '切换主题', keys: ['T'] },
+  { action: 'prevChapter', label: '上一章', keys: ['Ctrl', 'ArrowLeft'] },
+  { action: 'nextChapter', label: '下一章', keys: ['Ctrl', 'ArrowRight'] },
+  { action: 'scrollUp', label: '上滚', keys: ['ArrowUp'] },
+  { action: 'scrollDown', label: '下滚', keys: ['ArrowDown'] },
+  { action: 'toggleMenu', label: '隐藏/显示工具栏', keys: ['Escape'] },
+  { action: 'camouflage', label: '切换伪装模式', keys: ['C'] }
+]
+
 export const useSettingsStore = defineStore('settings', () => {
   const reading = ref<ReadingSettings>({
     fontSize: 16,
@@ -29,6 +48,8 @@ export const useSettingsStore = defineStore('settings', () => {
     autoHideToolbar: true,
     camouflageMode: 'normal'
   })
+
+  const shortcuts = ref<ShortcutAction[]>([...DEFAULT_SHORTCUTS])
 
   async function loadSettings() {
     const data = await window.electronAPI.loadSettings()
@@ -47,12 +68,16 @@ export const useSettingsStore = defineStore('settings', () => {
     if (data.camouflageMode) {
       stealth.value.camouflageMode = data.camouflageMode
     }
+    if (data.shortcuts && Array.isArray(data.shortcuts)) {
+      shortcuts.value = data.shortcuts
+    }
   }
 
   async function saveSettings() {
     await window.electronAPI.saveSettings({
       ...stealth.value,
-      reading: reading.value
+      reading: reading.value,
+      shortcuts: shortcuts.value
     })
   }
 
@@ -92,9 +117,28 @@ export const useSettingsStore = defineStore('settings', () => {
     saveSettings()
   }
 
+  function updateShortcut(action: string, keys: string[]) {
+    const idx = shortcuts.value.findIndex(s => s.action === action)
+    if (idx !== -1) {
+      shortcuts.value[idx].keys = keys
+      saveSettings()
+    }
+  }
+
+  function resetShortcuts() {
+    shortcuts.value = [...DEFAULT_SHORTCUTS]
+    saveSettings()
+  }
+
+  function getShortcutKeys(action: string): string[] {
+    const shortcut = shortcuts.value.find(s => s.action === action)
+    return shortcut?.keys || []
+  }
+
   return {
     reading,
     stealth,
+    shortcuts,
     loadSettings,
     saveSettings,
     setOpacity,
@@ -103,6 +147,9 @@ export const useSettingsStore = defineStore('settings', () => {
     setLineHeight,
     toggleHideOnBlur,
     toggleAutoHideToolbar,
-    setCamouflageMode
+    setCamouflageMode,
+    updateShortcut,
+    resetShortcuts,
+    getShortcutKeys
   }
 })

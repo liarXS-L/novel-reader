@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import { useBooksStore } from '@/stores/books'
 import { useSettingsStore } from '@/stores/settings'
 import { BookOpen, Minus, Square, X } from 'lucide-vue-next'
@@ -7,9 +7,22 @@ import { BookOpen, Minus, Square, X } from 'lucide-vue-next'
 const booksStore = useBooksStore()
 const settingsStore = useSettingsStore()
 
+function updateDarkMode(theme: string) {
+  if (theme === 'dark') {
+    document.documentElement.classList.add('dark')
+  } else {
+    document.documentElement.classList.remove('dark')
+  }
+}
+
 onMounted(async () => {
   await booksStore.loadBooks()
   await settingsStore.loadSettings()
+  updateDarkMode(settingsStore.reading.theme)
+})
+
+watch(() => settingsStore.reading.theme, (newTheme) => {
+  updateDarkMode(newTheme)
 })
 
 function minimizeWindow() { window.electronAPI.minimizeWindow() }
